@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>API Fetch Example</title>
+</head>
+<body>
+  <div id="highrisk"></div>
+  <div id="fever"></div>
+  <div id="datacorruption"></div>
+  <script>
+    const BaseURL = "https://assessment.ksensetech.com/api/"
+    const APIKey = "ak_e6f1c5e9031bfa5f05e39f7f072cd3c3b0b985995304fb28"
+    const ProblemPatients = []
+    const HighRisk = []
+    const Fever = []
+    let currentPage = 1
+    let patientList = []
+    let hasFollower = true;
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function FetchAllPages() {
+      while (hasFollower) {
+        try {
+          const response = await fetch(BaseURL + "patients?limit=20&page=" + currentPage, {
+            headers: { "x-api-key": APIKey }
+          });
+          const data = await response.json();
+          const paginated = data.pagination
+          
+          patientList = patientList.concat(data.data);
+          if(paginated !== null){
+            hasFollower = data.pagination.hasNext;
+            currentPage++;
+          }
+            else{
+              hasFollower = false;
+            }
+
+          console.log(`Fetched page ${currentPage - 1}`);
+
+          await sleep(1000)
+        } catch (err) {
+          console.error(err);
+          hasFollower = false;
+        }
+      }
+    }
+
+    function BloodPressure(sys, dia){
+      if(sys > 120 || dia > 80 ){
+        if(sys <= 129 && dia < 80){
+          return 1;
+        }
+        else if(sys <= 139 || dia <= 89){
+          return 2;
+        }
+        else{
+          return 3;
+        }
+      }
+      return 0;    
+    }
+
+    function Temperature(temp,patient){
+      if(temp > 99.6){
+        Fever.push(patient)
+        if(temp < 100.9){
+          return 1;
+        }
+        else{
+          return 2;
+        } 
+      }else{
+        return 0;
+      }
+    }
+
+    function Age(age){
+      switch(true){
+        case(age < 40) : return 0
+        case(age <= 65 && age >= 40) : return 1
+        case(age > 65) : return 2
+      }
+    }
+
+    function CheckDataHealth(patient){
+      let sys, dia;
+      if(!patient.hasOwnProperty("blood_pressure") || patient.blood_pressure == null){
+        return false
+      }
+      else{
+        [sys, dia] = patient.blood_pressure.split("/").map(Number);
+      } 
+      if(sys <= 0 || dia <= 0 || patient.temperature <= 0 || patient.age <= 0){
+        return false
+      }
+      else if(isNaN(sys) || isNaN(dia) || !patient.temperature || !patient.age ){
+        return false
+      }
+      else{
+        return true
+      }
+    }
+
+    function RiskSort(patient){
+      let sys, dia;
+      let risk = 0;
+      if(!CheckDataHealth(patient)) {
+        ProblemPatients.push(patient.patient_id)
+      }
+      else{
+      [sys, dia] = patient.blood_pressure.split("/").map(Number);
+      risk = risk + BloodPressure(sys, dia)
+      risk = risk + Temperature(patient.temperature, patient.patient_id)
+      risk = risk + Age(patient.age)
+      
+      if(risk >= 4){
+        HighRisk.push(patient.patient_id)
+      }}
+    }
+
+    async function AssessAllPatients() {
+      await FetchAllPages(); // wait for fetching all pages
+
+      patientList.forEach(patient => {
+        RiskSort(patient);
+      });
+
+       const results = {
+        high_risk_patients: HighRisk,
+        fever_patients: Fever,
+        data_quality_issues: ProblemPatients
+      };
+      console.log(results)
+
+      fetch('https://assessment.ksensetech.com/api/submit-assessment', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': APIKey
+        },
+        body: JSON.stringify(results)
+      })
+      .then(response => response.json())
+      .then(data => {
+        console.log('Assessment Results:', data);
+      });
+    }
+
+    AssessAllPatients();
+   
+
+  </script>
+</body>
+</html>
